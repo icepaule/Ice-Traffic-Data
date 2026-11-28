@@ -29,6 +29,6 @@ flowchart LR
 `log.csv` schrieb alle 10 s eine Zeile, auch im Stand. In 11 Tagen waren das 68 869 Zeilen und 5,2 MB: der Flash lief voll, für `frames.bin` blieben 35 kB. Jetzt gibt es eine Zeile je 10 s nur bei Paketen, Sniffer-Fehlern, ungültigen Rahmen oder Bewegung (ab 3 km/h), sonst nur alle 5 min.
 
 ## Grenzen / nicht geprüft
-- Der Server-Teil ist mit einem simulierten Knoten getestet (Token, Offset, CRC, Schnappschuss, Auswertung). Die **Funktion auf dem XIAO selbst (Verbindung zu Bad!IoT, Upload) ist noch nicht getestet**; dafür muss das WLAN eingetragen werden.
+- Getestet am 28.11.2026 mit dem echten XIAO am Schreibtisch: Verbindung zu Bad!IoT, Upload von `log.csv` (153 Byte), `done`, Schnappschuss und automatische Auswertung liefen durch. **Nicht getestet:** Upload großer Dateien (MByte), Upload nach einer echten Fahrt, `frames.bin`, das Löschen nach dem Upload (am Gerät nicht geprüft) und das Verhalten bei hohem Paketstrom.
 - Das Token wird im Klartext im IoT-VLAN übertragen (HTTP).
 - Beim Übertragen kann der XIAO keine Pakete verlieren, solange nur wenig Verkehr ist; bei hohem Paketstrom unterwegs wird nicht gesendet.
