@@ -55,6 +55,7 @@ flowchart LR
 | 23 | [TEMPUS-Nachfolge, heutige Einsätze, Erweiterungen](23-tempus-nachfolge-und-erweiterungen.md) |
 | 24 | [Messfahrt 2: Vorbereitung und Checkliste](24-messfahrt-2-vorbereitung.md) |
 | 25 | [Automatische Abholung des Mitschnitts](25-automatische-abholung.md) |
+| 26 | [SD-Karte als Mitschnitt-Speicher (Plan)](26-sd-karte-erweiterung.md) |
 
 ## Quellen
 
