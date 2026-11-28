@@ -58,3 +58,6 @@ Das Dashboard (`/`) zeigt zusätzlich den Auto-Knoten, der per LoRaWAN-Uplink (a
 - **Gesendet:** Anzahl Uplinks und Nutzlast-Bytes. **Empfangen:** ITS-G5-Pakete nach Typ, Sniffer-Fehler/Unicast/verworfen, nicht gespeicherte Pakete; jeweils Summen der Intervalle.
 - Es wird nichts auf 5,9 GHz gesendet; „Beacon“ meint nur das LoRa-Lebenszeichen.
 - **Datenschutz:** Die Seite zeigt die Live-Position. Der Zugriff von außen hängt am Schutz vor its.mpauli.de (nicht hier geprüft). Rohdaten und Spuren gehören nicht ins Repo.
+
+## Eigener Menüpunkt in Home Assistant
+`homeassistant/ice_traffic_dashboard.yaml` ist ein YAML-Dashboard „ITS-Verkehr“ mit drei Ansichten: **Karte** (iframe auf das Decoder-Dashboard `https://its.mpauli.de/`), **Auto-Knoten** (Karte mit `device_tracker`, Beacon, Funkstrecke, Zähler) und **Empfänger** (Heimempfänger). Einbinden: Datei nach `dashboards/ice_traffic.yaml` im HA-Konfigurationsordner kopieren und in `configuration.yaml` unter `lovelace: dashboards:` eintragen (`mode: yaml`, `filename: dashboards/ice_traffic.yaml`, `show_in_sidebar: true`), danach HA neu starten. Der iframe muss `https://` nutzen, weil HA selbst über HTTPS läuft.

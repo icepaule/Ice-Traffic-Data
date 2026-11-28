@@ -1,0 +1,68 @@
+# =============================================================================
+# Ice-Traffic-Data: ITS-G5-Empfang (ESP32-C5/C3) + Auto-Knoten per LoRa
+# Karte = Decoder-Dashboard (https://its.mpauli.de), Werte = Entitaeten per MQTT-Discovery
+# Repo: github.com/icepaule/Ice-Traffic-Data (decoder/, docs/09-decoder.md)
+# =============================================================================
+title: ITS-Verkehr
+views:
+  - title: Karte
+    path: karte
+    icon: mdi:car-connected
+    type: panel
+    cards:
+      - type: iframe
+        url: https://its.mpauli.de/
+        aspect_ratio: 100%
+
+  - title: Auto-Knoten
+    path: auto
+    icon: mdi:car-wireless
+    cards:
+      - type: map
+        entities:
+          - entity: device_tracker.ice_traffic_data_auto_knoten_auto
+        hours_to_show: 24
+        default_zoom: 13
+      - type: entities
+        title: Beacon und Standort (LoRa-Uplink alle 60 s)
+        entities:
+          - sensor.ice_traffic_data_auto_knoten_letzter_uplink
+          - sensor.ice_traffic_data_auto_knoten_geschwindigkeit
+          - sensor.ice_traffic_data_auto_knoten_gnss_satelliten
+          - sensor.ice_traffic_data_auto_knoten_lora_rssi
+          - sensor.ice_traffic_data_auto_knoten_lora_snr
+      - type: entities
+        title: Empfangen (letztes Intervall)
+        entities:
+          - sensor.ice_traffic_data_auto_knoten_cam_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_denm_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_spatem_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_mapem_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_signierte_pakete_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_its_g5_feldstarke_mittel_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_its_g5_feldstarke_max_letztes_intervall
+      - type: entities
+        title: Sniffer-Zähler (letztes Intervall)
+        entities:
+          - sensor.ice_traffic_data_auto_knoten_sniffer_fehlerpakete_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_sniffer_unicast_pakete_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_sniffer_verworfen_letztes_intervall
+          - sensor.ice_traffic_data_auto_knoten_pakete_nicht_gespeichert_letztes_intervall
+
+  - title: Empfänger
+    path: empfaenger
+    icon: mdi:access-point
+    cards:
+      - type: entities
+        title: Heimempfänger (Decoder)
+        entities:
+          - binary_sensor.ice_traffic_data_empfaenger_online
+          - sensor.ice_traffic_data_pakete_pro_minute
+          - sensor.ice_traffic_data_letztes_paket_vor
+          - sensor.ice_traffic_data_sichtbare_fahrzeuge_cam
+          - sensor.ice_traffic_data_aktive_gefahrenmeldungen_denm
+          - sensor.ice_traffic_data_kreuzungen_mit_ampeldaten_spatem
+          - sensor.ice_traffic_data_bekannte_kreuzungen_mapem
+          - sensor.ice_traffic_data_letzte_gefahrenmeldung
+          - sensor.ice_traffic_data_frames_gesamt
+          - sensor.ice_traffic_data_nicht_dekodiert
