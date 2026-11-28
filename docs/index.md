@@ -54,6 +54,7 @@ flowchart LR
 | 22 | [Plan und Umsetzung Verbesserungen V1–V9](22-plan-verbesserungen.md) |
 | 23 | [TEMPUS-Nachfolge, heutige Einsätze, Erweiterungen](23-tempus-nachfolge-und-erweiterungen.md) |
 | 24 | [Messfahrt 2: Vorbereitung und Checkliste](24-messfahrt-2-vorbereitung.md) |
+| 25 | [Automatische Abholung des Mitschnitts](25-automatische-abholung.md) |
 
 ## Quellen
 

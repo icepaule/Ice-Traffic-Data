@@ -22,8 +22,13 @@ services:
       HA_MQTT_USER: ${HA_MQTT_USER:-}
       HA_MQTT_PASS: ${HA_MQTT_PASS:-}
       HA_MQTT_PORT: ${HA_MQTT_PORT:-1883}
-    ports: ["8097:8097"]            # Dashboard (LAN)
-    volumes: [decoder-data:/data]
+      FAHRTEN_DIR: /fahrten
+      UPLOAD_TOKEN_FILE: /run/secrets/upload.token   # leer/fehlt = Abholung aus
+    ports: ["8097:8097"]            # Dashboard (LAN); /api/upload nur mit Token (Auto-Knoten im WLAN Bad!IoT)
+    volumes:
+      - decoder-data:/data
+      - ${ITS_DEPLOY:-./deploy}/fahrten:/fahrten                         # abgeholte Fahrten (privat, nicht im Repo)
+      - ${ITS_DEPLOY:-./deploy}/secrets/upload.token:/run/secrets/upload.token:ro
     depends_on: [mosquitto]
 volumes:
   mosq-data:

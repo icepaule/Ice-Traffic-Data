@@ -5,7 +5,7 @@ import time
 import paho.mqtt.client as mqtt
 from flask import Flask, jsonify, send_from_directory
 
-from . import autobahn
+from . import autobahn, upload
 from .core import Core
 from .ha import HaPublisher
 from .schemas import load
@@ -34,6 +34,7 @@ def make_app(core):
     def state():
         return jsonify(core.snapshot())
 
+    upload.register(app)
     return app
 
 

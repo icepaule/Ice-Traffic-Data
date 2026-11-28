@@ -5,11 +5,13 @@
 // damit die Fahrt auch ohne LoRa-Gateway-Empfang spaeter ausgewertet werden kann.
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <Preferences.h>
 #include <RadioLib.h>
 #include <SPI.h>
 #include <TinyGPSPlus.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <WiFiClient.h>
 #include "eu868_single.h"
 #include "its_parse.h"
 #include "secrets.h"
@@ -34,7 +36,8 @@ static const uint32_t INTERVAL_MS = 60000;
 static const uint32_t EVENT_MIN_GAP_MS = 30000;
 
 // --- Lokaler Mitschnitt ---
-static const uint32_t LOG_MS = 10000;                 // eine Zeile in log.csv je 10 s
+static const uint32_t LOG_MS = 10000;                 // Takt der Logzeile (10 s) ...
+static const uint32_t LOG_IDLE_MS = 300000;           // ... aber im Stand ohne Pakete/Fehler nur alle 5 min (v3: sonst fuellten 11 Tage Stand den Flash)
 static const size_t FRAMES_MAX_BYTES = 4UL * 1024 * 1024;  // frames.bin deckeln (V1: alle Pakete, keine Stichprobe mehr)
 static const size_t FS_RESERVE = 300UL * 1024;        // Platz im Dateisystem freihalten
 // Flash-Schreiben legt den Prozessor fuer einige 10 ms lahm; in dieser Zeit laeuft der UART-FIFO (128 Byte) ueber und Pakete gehen
@@ -113,8 +116,18 @@ static void flushLog() {
     lastLogFlush = millis();
 }
 
+static uint32_t lastIdleLog = 0;
 static void logLine() {
     if (!fsOk || logFull) return;
+    // Nur schreiben, wenn etwas passiert: Pakete, Sniffer-Fehler/Unicast/verworfen, ungueltige Rahmen oder Bewegung (>= 3 km/h).
+    // Sonst genuegt eine Zeile alle LOG_IDLE_MS (Lebenszeichen). Zaehlerstaende (statsAtLog, badAtLog) bleiben dann stehen und
+    // erscheinen als Summe in der naechsten geschriebenen Zeile.
+    bool active = win.cam || win.denm || win.spatem || win.mapem || win.other || win.secured ||
+                  delta(stats.rxErr, statsAtLog.rxErr) || delta(stats.unicast, statsAtLog.unicast) || delta(stats.dropped, statsAtLog.dropped) ||
+                  parser.bad() != badAtLog || (gps.speed.isValid() && gps.speed.kmph() >= 3.0);
+    uint32_t nowMs = millis();
+    if (!active && lastIdleLog && nowMs - lastIdleLog < LOG_IDLE_MS) return;
+    lastIdleLog = nowMs;
     char l[320];
     bool fix = gps.location.isValid() && gps.location.age() < 5000;
     int n = snprintf(l, sizeof l, "%s,%lu,%d,%.6f,%.6f,%.0f,%u,%u,%u,%u,%u,%u,%u", isoTime().c_str(), (unsigned long)(millis() / 1000), fix,
@@ -193,6 +206,7 @@ h1{font-size:1.2rem}table{width:100%;border-collapse:collapse}td{padding:6px 4px
 .ok{color:#2a8}.bad{color:#d54}a,button{font-size:1rem;margin:8px 8px 0 0}</style>
 <h1>Ice-Traffic Auto-Knoten</h1><p id=st>Lade …</p>
 <table id=t></table>
+<form method=post action=/wifi><input name=ssid placeholder="Heim-WLAN (SSID)"> <input name=pass type=password placeholder="Passwort"> <button>WLAN für Abholung speichern</button></form><p id=ups></p>
 <p><a href="/log.csv" download>log.csv</a> <a href="/frames.bin" download>frames.bin</a> <button onclick="clr()">Mitschnitt löschen</button></p>
 <script>
 function row(k,v){return '<tr><td>'+k+'</td><td>'+v+'</td></tr>'}
@@ -206,7 +220,8 @@ h+=row('Feldstärke (letztes Fenster)',j.rssi>=127?'– (kein ITS6)':j.rssi+' dB
 h+=row('Mitschnitt',(j.logfull?'<span class=bad>Speicher voll</span> ':'')+'log '+j.logb+' B, frames '+j.frb+' B ('+j.saved+' neu), frei '+Math.round(j.free/1024)+' kB');
 document.getElementById('t').innerHTML=h}catch(e){document.getElementById('st').textContent='keine Verbindung'}}
 async function clr(){if(confirm('Mitschnitt wirklich löschen?')){await fetch('/clear',{method:'POST'});up()}}
-up();setInterval(up,2000)
+async function upl(){try{const u=await (await fetch('/api/upload')).json();document.getElementById('ups').textContent='Abholung: '+u.state+(u.ssid?' · WLAN '+u.ssid:'')+' · gesendet '+u.sent+' B, Sitzungen '+u.sessions+', Fehler '+u.fail+(u.ok_s_ago>=0?' · zuletzt vor '+u.ok_s_ago+' s':'')}catch(e){}}
+up();upl();setInterval(up,2000);setInterval(upl,5000)
 </script></html>)HTML";
 
 static size_t fileSize(const char *p) {
@@ -248,19 +263,198 @@ static void sendFile(const char *path, const char *type) {
     f.close();
 }
 
+static void pumpRx() {
+    // 1) ITS5/ITS6-Strom
+    int budget = 16384;  // pro Durchlauf begrenzen, damit GNSS/Timing nicht verhungern
+    static uint8_t rx[1024];
+    int avail;
+    while ((avail = Serial1.available()) > 0 && budget > 0) {   // blockweise lesen: Byte fuer Byte ist bei 921600 Baud zu langsam
+        int n = Serial1.readBytes(rx, avail > (int)sizeof rx ? (int)sizeof rx : avail);
+        budget -= n;
+        lastRx = millis();
+        for (int i = 0; i < n; i++) {
+            if (!parser.feed(rx[i])) continue;
+            if (parser.isStats()) {  // Statistikrahmen des Sniffers (kein Paket)
+                if (parser.stats(stats)) statsSeen = true;
+                continue;
+            }
+            framesTotal++;
+            if (parser.version() == 6) itsV6++;
+            int8_t rssi = parser.rssi();
+            if (rssi != its::RSSI_UNKNOWN) { lrSum += rssi; lrN++; if (rssi < lrMin) lrMin = rssi; if (rssi > lrMax) lrMax = rssi; rssiSum += rssi; rssiN++; if (rssi < rssiMin) rssiMin = rssi; if (rssi > rssiMax) rssiMax = rssi; }
+            its::Kind k = its::classify(parser.data(), parser.size());
+            counters.add(k);
+            win.add(k);
+            if (tot[k] < 0xFFFFFFFF) tot[k]++;
+            if (k == its::K_DENM) denmNew = true;
+            saveFrame(parser.data(), parser.size(), rssi, parser.noise(), parser.rate());
+        }
+    }
+    // 2) GNSS
+    while (Serial2.available()) { gps.encode((char)Serial2.read()); gpsChars++; }
+}
+
+// --- Automatische Abholung: im Heim-WLAN (Bad!IoT) schickt der Knoten log.csv und frames.bin an den Heimserver ---
+// Ablauf: geparkt (kaum Bewegung, keine ITS-Pakete) + neue Daten da -> Netz suchen -> verbinden -> Dateien stueckweise per HTTP POST senden
+// (CRC32 je Stueck, Server bestaetigt) -> "done" (Server wertet aus) -> bei AUTO_CLEAR Aufzeichnung loeschen, wenn alles uebertragen ist.
+// WLAN-Zugang (SSID/Passwort) wird auf der Statusseite eingetragen und im NVS gespeichert (nicht im Quelltext).
+#ifndef AUTO_CLEAR
+#define AUTO_CLEAR 1
+#endif
+static Preferences prefs;
+static String upSsid, upPass;
+static uint32_t upOffLog = 0, upOffFr = 0;
+static bool upRestartLog = false, upRestartFr = false, upDonePending = false;
+static const char *upState = "aus";
+static uint32_t upLastTry = 0, upLastOk = 0, upFail = 0, upSessions = 0, parkedSince = 0, lastFrameMs = 0, lastFramesTotal = 0;
+static uint32_t upSentTotal = 0;
+static int upLastCode = 0;
+
+static uint32_t crc32u(uint32_t c, const uint8_t *p, size_t n) {   // zlib-kompatibel, bitweise (klein, schnell genug)
+    c = ~c;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+    return ~c;
+}
+
+static void clearRecording() {
+    wlen = wrd = 0; llen = 0;
+    if (fsOk) { LittleFS.remove("/log.csv"); LittleFS.remove("/frames.bin"); }
+    logFull = false; storeOk = true; framesFileBytes = 0; framesLost = 0; framesSaved = 0; lastIdleLog = 0;
+    upOffLog = upOffFr = 0; upRestartLog = upRestartFr = true; upDonePending = false;
+    prefs.putUInt("offlog", 0); prefs.putUInt("offfr", 0); prefs.putBool("rslog", true); prefs.putBool("rsfr", true); prefs.putBool("done", false);
+}
+
+// POST; f = Datei ab aktueller Position (len Byte) oder nullptr (len 0). Liefert HTTP-Code (0 = Verbindungsfehler) und Antworttext.
+static int httpPost(const char *path, uint32_t off, uint32_t crc, bool restart, File *f, size_t len, String &resp) {
+    WiFiClient c;
+    c.setTimeout(8);
+    if (!c.connect(CAR_UP_HOST, CAR_UP_PORT, 5000)) return 0;
+    c.printf("POST %s?off=%lu&crc=%08lx%s HTTP/1.1\r\nHost: %s\r\nX-Token: %s\r\nX-Node: car\r\nContent-Type: application/octet-stream\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
+             path, (unsigned long)off, (unsigned long)crc, restart ? "&restart=1" : "", CAR_UP_HOST, CAR_UP_TOKEN, (unsigned)len);
+    static uint8_t b[1436];
+    size_t left = len;
+    while (left) {
+        size_t want = left < sizeof b ? left : sizeof b;
+        size_t n = f->read(b, want);
+        if (!n) { c.stop(); return 0; }
+        size_t w = 0; uint32_t t = millis();
+        while (w < n) {
+            int r = c.write(b + w, n - w);
+            if (r <= 0) { if (millis() - t > 8000) { c.stop(); return 0; } delay(2); } else { w += r; t = millis(); }
+            pumpRx();   // waehrenddessen weiter ITS-Strom und GNSS bedienen
+        }
+        left -= n;
+    }
+    String st = c.readStringUntil('\n');   // "HTTP/1.1 200 OK"
+    int code = st.length() > 12 ? st.substring(9, 12).toInt() : 0;
+    while (c.connected() || c.available()) { String h = c.readStringUntil('\n'); if (h == "\r" || h.length() == 0) break; }
+    resp = c.readString();
+    c.stop();
+    return code;
+}
+
+// eine Datei bis zum aktuellen Ende uebertragen; true = Server hat alles
+static bool uploadFile(const char *path, const char *kind, uint32_t &off, bool &restart, const char *keyOff, const char *keyRs) {
+    size_t size = fileSize(path);
+    if (off > size) { off = 0; restart = true; }
+    int tries = 0;
+    while (off < size && tries < 40) {
+        size_t len = size - off; if (len > 65536) len = 65536;
+        File f = LittleFS.open(path, "r");
+        if (!f) return false;
+        f.seek(off);
+        uint32_t crc = 0; static uint8_t b[1024];
+        for (size_t l = len; l;) { size_t n = f.read(b, l < sizeof b ? l : sizeof b); if (!n) break; crc = crc32u(crc, b, n); l -= n; pumpRx(); }
+        f.seek(off);
+        char p[40]; snprintf(p, sizeof p, "/api/upload/%s", kind);
+        String resp;
+        int code = httpPost(p, off, crc, restart && off == 0, &f, len, resp);
+        f.close();
+        upLastCode = code;
+        if (code == 200) { off += len; upSentTotal += len; restart = false; prefs.putUInt(keyOff, off); prefs.putBool(keyRs, false); tries = 0; }
+        else if (code == 409) {   // Server hat eine andere Groesse
+            int i = resp.indexOf("\"size\":"); uint32_t sv = i >= 0 ? resp.substring(i + 7).toInt() : 0xFFFFFFFF;
+            if (sv < off) off = sv; else { off = 0; restart = true; }
+            tries++;
+        } else { tries++; if (code == 0 || code == 403) return false; }   // 403: Token falsch, 0: keine Verbindung
+    }
+    return off >= size;
+}
+
+static void doUpload() {
+    flushLog(); while (wlen > wrd) flushFrames(4096);
+    bool ok = uploadFile("/log.csv", "log", upOffLog, upRestartLog, "offlog", "rslog");
+    ok = uploadFile("/frames.bin", "frames", upOffFr, upRestartFr, "offfr", "rsfr") && ok;
+    if (!ok) { upState = "Upload unvollstaendig"; upFail++; return; }
+    if (upOffLog || upOffFr) upDonePending = true;
+    if (upDonePending) {
+        String resp;
+        int code = httpPost("/api/upload/done", 0, 0, false, nullptr, 0, resp);
+        upLastCode = code;
+        if (code != 200) { upState = "Abschluss fehlgeschlagen"; upFail++; prefs.putBool("done", true); return; }
+        upDonePending = false; prefs.putBool("done", false);
+    }
+    upLastOk = millis(); upSessions++;
+    upState = "fertig";
+#if AUTO_CLEAR
+    // Nur loeschen, wenn der Server genau den aktuellen Stand hat (zwischenzeitlich nichts angehaengt)
+    flushLog(); while (wlen > wrd) flushFrames(4096);
+    if (fileSize("/log.csv") == upOffLog && fileSize("/frames.bin") == upOffFr) { clearRecording(); upState = "fertig, Speicher geleert"; }
+#endif
+}
+
+static void autoUpload(uint32_t now) {
+    if (framesTotal != lastFramesTotal) { lastFramesTotal = framesTotal; lastFrameMs = now; }
+    bool moving = gps.speed.isValid() && gps.speed.kmph() >= 5.0;
+    if (moving || !parkedSince) parkedSince = now;
+    if (upSsid.length() == 0) { upState = "kein WLAN eingestellt"; return; }
+    if (now - parkedSince < 120000 || now - lastFrameMs < 30000) { upState = "wartet (unterwegs oder Pakete)"; return; }
+    if (upLastTry && now - upLastTry < 120000) return;
+    bool pending = fileSize("/log.csv") + llen > upOffLog || fileSize("/frames.bin") + (wlen - wrd) > upOffFr || upDonePending || upRestartLog || upRestartFr;
+    if (!pending) { upState = "nichts zu senden"; return; }
+    upLastTry = now;
+    upState = "suche Netz";
+    bool found = false;
+    int n = WiFi.scanNetworks(false, false, false, 300);
+    for (int i = 0; i < n; i++) if (WiFi.SSID(i) == upSsid && WiFi.RSSI(i) > -88) found = true;
+    WiFi.scanDelete();
+    if (!found) { upState = "Netz nicht in Reichweite"; return; }
+    upState = "verbinde";
+    WiFi.begin(upSsid.c_str(), upPass.c_str());
+    for (uint32_t t = millis(); WiFi.status() != WL_CONNECTED && millis() - t < 15000;) { pumpRx(); delay(50); }
+    if (WiFi.status() != WL_CONNECTED) { upState = "Verbindung fehlgeschlagen"; upFail++; WiFi.disconnect(false, false); return; }
+    upState = "Upload";
+    doUpload();
+    WiFi.disconnect(false, false);
+}
+
+static void upSetup() {
+    prefs.begin("car", false);
+    upSsid = prefs.getString("ssid", ""); upPass = prefs.getString("pass", "");
+    upOffLog = prefs.getUInt("offlog", 0); upOffFr = prefs.getUInt("offfr", 0);
+    upRestartLog = prefs.getBool("rslog", false); upRestartFr = prefs.getBool("rsfr", false); upDonePending = prefs.getBool("done", false);
+}
+
 static void webSetup() {
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);   // AP fuer die Statusseite, STA fuer die automatische Abholung
     WiFi.softAP(CAR_AP_SSID, CAR_AP_PASS, 6, 0, 4);
     web.on("/", []() { web.send_P(200, "text/html; charset=utf-8", PAGE); });
     web.on("/api", handleApi);
     web.on("/log.csv", []() { flushLog(); sendFile("/log.csv", "text/csv"); });
     web.on("/frames.bin", []() { flushFrames(); sendFile("/frames.bin", "application/octet-stream"); });
-    web.on("/clear", HTTP_POST, []() {
-        wlen = wrd = 0; llen = 0;
-        if (fsOk) { LittleFS.remove("/log.csv"); LittleFS.remove("/frames.bin"); }
-        logFull = false; storeOk = true; framesFileBytes = 0; framesLost = 0;
-        framesSaved = 0;
-        web.send(200, "text/plain", "ok");
+    web.on("/clear", HTTP_POST, []() { clearRecording(); web.send(200, "text/plain", "ok"); });
+    web.on("/wifi", HTTP_POST, []() {   // WLAN fuer die automatische Abholung (Passwort wird nie angezeigt)
+        String s = web.arg("ssid"), p = web.arg("pass");
+        if (s.length() > 32 || p.length() > 63) { web.send(400, "text/plain", "zu lang"); return; }
+        upSsid = s; upPass = p; prefs.putString("ssid", s); prefs.putString("pass", p); upLastTry = 0;
+        web.send(200, "text/html; charset=utf-8", "<meta charset=utf-8>gespeichert. <a href=/>zurück</a>");
+    });
+    web.on("/api/upload", []() {
+        char b[300];
+        snprintf(b, sizeof b, "{\"ssid\":\"%s\",\"state\":\"%s\",\"offlog\":%lu,\"offfr\":%lu,\"sessions\":%lu,\"fail\":%lu,\"sent\":%lu,\"code\":%d,\"ok_s_ago\":%ld}",
+                 upSsid.c_str(), upState, (unsigned long)upOffLog, (unsigned long)upOffFr, (unsigned long)upSessions, (unsigned long)upFail,
+                 (unsigned long)upSentTotal, upLastCode, upLastOk ? (long)((millis() - upLastOk) / 1000) : -1L);
+        web.send(200, "application/json", b);
     });
     web.begin();
     Serial.printf("[car] WLAN-AP '%s' -> http://%s\n", CAR_AP_SSID, WiFi.softAPIP().toString().c_str());
@@ -332,39 +526,13 @@ void setup() {
     } else {
         Serial.println("[car] LoRa AUS (kein DevAddr oder Radio-Fehler) – nur Seriell-Ausgabe");
     }
+    upSetup();
     webSetup();
     lastTx = lastLog = lastFlush = millis();
 }
 
 void loop() {
-    // 1) ITS5/ITS6-Strom
-    int budget = 16384;  // pro Durchlauf begrenzen, damit GNSS/Timing nicht verhungern
-    static uint8_t rx[1024];
-    int avail;
-    while ((avail = Serial1.available()) > 0 && budget > 0) {   // blockweise lesen: Byte fuer Byte ist bei 921600 Baud zu langsam
-        int n = Serial1.readBytes(rx, avail > (int)sizeof rx ? (int)sizeof rx : avail);
-        budget -= n;
-        lastRx = millis();
-        for (int i = 0; i < n; i++) {
-            if (!parser.feed(rx[i])) continue;
-            if (parser.isStats()) {  // Statistikrahmen des Sniffers (kein Paket)
-                if (parser.stats(stats)) statsSeen = true;
-                continue;
-            }
-            framesTotal++;
-            if (parser.version() == 6) itsV6++;
-            int8_t rssi = parser.rssi();
-            if (rssi != its::RSSI_UNKNOWN) { lrSum += rssi; lrN++; if (rssi < lrMin) lrMin = rssi; if (rssi > lrMax) lrMax = rssi; rssiSum += rssi; rssiN++; if (rssi < rssiMin) rssiMin = rssi; if (rssi > rssiMax) rssiMax = rssi; }
-            its::Kind k = its::classify(parser.data(), parser.size());
-            counters.add(k);
-            win.add(k);
-            if (tot[k] < 0xFFFFFFFF) tot[k]++;
-            if (k == its::K_DENM) denmNew = true;
-            saveFrame(parser.data(), parser.size(), rssi, parser.noise(), parser.rate());
-        }
-    }
-    // 2) GNSS
-    while (Serial2.available()) { gps.encode((char)Serial2.read()); gpsChars++; }
+    pumpRx();   // 1) ITS5/ITS6-Strom, 2) GNSS
     // 3) Webserver
     { phase = 4; uint32_t t0 = millis(); web.handleClient(); uint32_t d = millis() - t0; if (d > webMaxMs) webMaxMs = d; phase = 0; }
     // 4) Mitschnitt
@@ -393,6 +561,7 @@ void loop() {
         phase = 2; uint32_t t0 = millis(); flushLog(); uint32_t d = millis() - t0; if (d > logMaxMs) logMaxMs = d; phase = 0;
         lastRx = millis() - IDLE_MS + 300;
     }
+    autoUpload(millis());
     // 5) Senden
     bool due = now - lastTx >= INTERVAL_MS;
     bool event = denmNew && now - lastTx >= EVENT_MIN_GAP_MS;

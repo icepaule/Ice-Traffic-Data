@@ -17,6 +17,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:2px 6px}
 <div class="p"><div class="c" id="stats"></div>
 <div class="c" id="empty" style="display:none">Noch keine empfangenen Pakete. Die Karte zeigt solange die <b>bekannten Standorte</b> (Ampeln mit RSU, Testfelder). Der Auto-Knoten liefert erst nach Anschluss der Trafik-CPU Daten per MQTT; der Mitschnitt im Auto läuft unabhängig davon.</div>
 <h3>Auto-Knoten (LoRa)</h3><div class="c" id="car">noch kein Uplink</div>
+<div class="c" id="fahrt" style="display:none"></div>
 <h3>Ampeln (SPATEM)</h3><div id="sig"></div>
 <h3>Gefahren (DENM)</h3><div id="denm"></div>
 <h3>Zuletzt</h3><div class="c" id="recent"></div>
@@ -76,6 +77,10 @@ function car(c){carL.clearLayers();const el=document.getElementById('car');
  `<b>Empfangen</b> (ITS-G5, letzte ${c.window_h} h): ${r.frames} Pakete (CAM ${r.cam}, DENM ${r.denm}, SPATEM ${r.spatem}, MAPEM ${r.mapem}, sonstige ${r.other}; signiert ${r.secured}) · Fehlerpakete ${r.sniffer_rx_err}, Unicast ${r.sniffer_unicast}, verworfen ${r.sniffer_dropped}, nicht gespeichert ${r.frames_lost}<br>`+
  `<small>Quelle: LoRaWAN-Uplink alle ${c.interval_s} s (ChirpStack). Zahlen = Summe der Intervalle. Die Spur hat nur einen Punkt pro Minute; der vollständige Mitschnitt liegt erst nach dem Auslesen des Geräts vor.</small>`}
 const cls=s=>/permissive|protected-Movement-Allowed/.test(s)?'g':/stop|red/i.test(s)?'r':'y';
+async function fahrt(){try{const f=await (await fetch('api/fahrt')).json();const e=document.getElementById('fahrt');if(!f.fahrt&&!f.letzter_upload){e.style.display='none';return}
+ e.style.display='block';const t=x=>x?new Date(x*1000).toLocaleString():'–';const a=f.auswertung||{},l=a.log||{},fr=a.frames||{};
+ e.innerHTML=`<b>Mitschnitt-Abholung:</b> ${esc(f.stand||'läuft')} · letzter Upload ${t(f.letzter_upload)} (log ${f.log_bytes??0} B, frames ${f.frames_bytes??0} B)`+(f.fahrt?`<br><b>Letzte Fahrt:</b> ${esc(f.fahrt)} · Log-Zeilen ${l.zeilen??'–'}, ≥10 km/h: ${l.zeilen_ab_10kmh??'–'} · Pakete ${fr.anzahl??'–'} (${esc(JSON.stringify(fr.typen||{}))}) · RSSI ${fr.rssi_mittel??'–'} dBm · Fehlerpakete ${l.rx_err??'–'}`:'')}catch(e){}}
+fahrt();setInterval(fahrt,30000);
 async function tick(){
  const d=await (await fetch('api/state')).json();layer.clearLayers();const pts=[];
  d.stations.forEach(s=>{if(s.lat==null)return;pts.push([s.lat,s.lon]);

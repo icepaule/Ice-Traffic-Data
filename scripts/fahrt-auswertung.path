@@ -1,0 +1,6 @@
+[Unit]
+Description=Neue Fahrt vom Auto-Knoten abgeholt
+[Path]
+PathExistsGlob=/opt/ice-traffic-data/fahrten/*/TRIGGER
+[Install]
+WantedBy=multi-user.target

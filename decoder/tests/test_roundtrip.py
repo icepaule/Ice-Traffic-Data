@@ -142,3 +142,25 @@ def test_car_beacon_track():
     c2 = Core(S)
     c2.add_car_uplink({"fcnt": 1}, None, now - 3000)
     assert c2.snapshot()["car"]["status"] == "offline"
+
+
+def test_upload(tmp_path, monkeypatch):
+    import zlib
+    from its_decoder import main, upload
+    monkeypatch.setattr(upload, "FAHRTEN", str(tmp_path))
+    monkeypatch.setenv("UPLOAD_TOKEN", "tok")
+    cl = main.make_app(Core(S)).test_client()
+    h = {"X-Token": "tok", "X-Node": "car"}
+    a = b"x,y\n" * 5
+    crc = lambda b: format(zlib.crc32(b) & 0xFFFFFFFF, "08x")  # noqa: E731
+    assert cl.post(f"/api/upload/log?off=0&crc={crc(a)}", data=a, headers={"X-Token": "falsch"}).status_code == 403
+    assert cl.post(f"/api/upload/log?off=0&crc={crc(a)}", data=a, headers=h).status_code == 200
+    r = cl.post(f"/api/upload/log?off=3&crc={crc(a)}", data=a, headers=h)
+    assert r.status_code == 409 and r.get_json()["size"] == len(a)
+    assert cl.post(f"/api/upload/log?off={len(a)}&crc=00000000", data=a, headers=h).status_code == 422
+    assert cl.post(f"/api/upload/log?off={len(a)}&crc={crc(a)}", data=a, headers=h).get_json()["size"] == 2 * len(a)
+    assert cl.post("/api/upload/log?off=0&restart=1&crc=" + crc(a), data=a, headers=h).status_code == 200   # Geraet geleert: alte Daten archiviert
+    assert cl.post("/api/upload/done", headers=h).status_code == 200
+    assert (tmp_path / "status.json").exists() and any(p.name.endswith("-car") for p in tmp_path.iterdir())
+    monkeypatch.delenv("UPLOAD_TOKEN")
+    assert cl.post("/api/upload/done", headers=h).status_code == 403   # ohne Token auf dem Server ist die Abholung aus

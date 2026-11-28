@@ -1,0 +1,5 @@
+[Unit]
+Description=Fahrt auswerten (Ice-Traffic-Data)
+[Service]
+Type=oneshot
+ExecStart=/root/Ice-Traffic-Data/scripts/fahrt_verarbeiten.sh
