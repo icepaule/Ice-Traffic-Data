@@ -28,7 +28,26 @@ flowchart LR
 ## Log-Fix (v3)
 `log.csv` schrieb alle 10 s eine Zeile, auch im Stand. In 11 Tagen waren das 68 869 Zeilen und 5,2 MB: der Flash lief voll, für `frames.bin` blieben 35 kB. Jetzt gibt es eine Zeile je 10 s nur bei Paketen, Sniffer-Fehlern, ungültigen Rahmen oder Bewegung (ab 3 km/h), sonst nur alle 5 min.
 
+## Erste echte Fahrt (08.12.2026) und daraus folgende Änderungen
+Die Fahrt kam vollständig an (7,5 h, 1254 Logzeilen mit GPS, 2580 Frames, 74 Fahrzeuge, bis 152 km/h; Löschen nach dem Upload funktionierte). Im Dashboard war sie trotzdem nicht zu sehen:
+- **Ursache 1:** Danach lud der XIAO alle 2 min ein winziges Leerlauf-Log hoch. Jeder Upload erzeugte einen Schnappschuss, in den auch die alten Frames kopiert wurden (rund 4800 Ordner), und der Status zeigte nur den letzten.
+- **Ursache 2:** Die Auswertung stürzte an drei Stellen ab (Logzeile mit Uhrzeit `2089-00-00` vor dem GPS-Zeitabgleich, unsignierte Frames ohne `sig`, Zertifikate ohne `ssp`).
+- **Ursache 3:** Die Karte kannte nur Live-Daten per LoRa, nicht die Fahrt aus der Datei.
+
+Änderungen:
+- `done` ohne Frames und mit unter 20 kB Log ist Leerlauf: kein Schnappschuss, keine Auswertung, die Zeilen werden an `fahrten/<knoten>/leerlauf.csv` angehängt.
+- `done` **verschiebt** `log.csv` und `frames.bin` aus `aktuell/` in den Schnappschuss. Es bleiben keine alten Frames für den nächsten liegen. Hat der Knoten nicht gelöscht, meldet der Server 409 und der Knoten sendet neu ab 0.
+- `auswertung_fahrt.py` überspringt kaputte Zeilen und unsignierte Frames.
+- Neue Schnittstelle `GET /api/fahrt/spur`: Spur der letzten Fahrt als `[lat, lon, km/h, Unixzeit, Pakete je 10 s]` (bis 5000 Punkte). Sie enthält Positionen und ist nur hinter 2FA gedacht.
+- Karte: die Fahrt als Linie nach Geschwindigkeit (grau unter 10, blau ab 10, orange ab 50, rot ab 100 km/h), grüne Kreise bei empfangenen Paketen, Neuladen alle 5 min.
+- Aufräumen: alte Leerlauf-Schnappschüsse liegen unter `fahrten/_leerlauf/`.
+
+Messwerte der ersten Fahrt: Reichweite Median 157 m, 90 % bis 522 m, maximal 1,5 km; RSSI Median −82 dBm; 48 % Empfangsfehler (`rx_err`), Ursache offen (siehe RTS/CTS und `uerr`).
+
+## Sicherung
+Der Stack ist Teil des täglichen Konfig-Backups von NUC-HA nach Gitea (Repo `nuc-ha`, App `ice-traffic-data`: Repo, `$ITS_DEPLOY`, systemd-Units `fahrt-auswertung.service` und `.path`). Der Ordner `fahrten/` (Positionen) und `*.pcap` sind ausgenommen. Geheimnisse ersetzt die Sicherung durch Platzhalter.
+
 ## Grenzen / nicht geprüft
-- Getestet am 28.11.2026 mit dem echten XIAO am Schreibtisch: Verbindung zu Bad!IoT, Upload von `log.csv` (153 Byte), `done`, Schnappschuss und automatische Auswertung liefen durch. **Nicht getestet:** Upload großer Dateien (MByte), Upload nach einer echten Fahrt, `frames.bin`, das Löschen nach dem Upload (am Gerät nicht geprüft) und das Verhalten bei hohem Paketstrom.
+- Getestet am 28.11.2026 mit dem echten XIAO am Schreibtisch (153 Byte) und am 08.12.2026 mit einer echten Fahrt (`frames.bin` 764 kB, Löschen nach dem Upload). **Nicht getestet:** Upload mehrerer MByte und das Verhalten bei hohem Paketstrom.
 - Das Token wird im Klartext im IoT-VLAN übertragen (HTTP).
 - Beim Übertragen kann der XIAO keine Pakete verlieren, solange nur wenig Verkehr ist; bei hohem Paketstrom unterwegs wird nicht gesendet.
