@@ -149,3 +149,14 @@ def register(app):
             return jsonify(fahrt=name, spur=[])
         pts.sort(key=lambda p: p[3])
         return jsonify(fahrt=name, spur=pts[-5000:])
+
+    @app.get("/api/fahrt/stationen")
+    def fahrt_stationen():
+        """Empfangene Fahrzeuge (CAM) der letzten Fahrt aus auswertung/stationen.json (Positionen: nur hinter 2FA)."""
+        name = read_status().get("fahrt") or ""
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,16}", name):
+            return jsonify(fahrt=None, cam=[])
+        try:
+            return jsonify(fahrt=name, cam=json.load(open(os.path.join(FAHRTEN, name, "auswertung", "stationen.json"))))
+        except (OSError, ValueError):
+            return jsonify(fahrt=name, cam=[])

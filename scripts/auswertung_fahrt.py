@@ -176,6 +176,21 @@ def main():
     if ds:
         ds.sort()
         res["reichweite_m"] = {"n": len(ds), "median": round(st.median(ds)), "p90": round(ds[int(.9 * len(ds))]), "p99": round(ds[int(.99 * len(ds))]), "max": round(ds[-1])}
+    # Karte im Dashboard (privat, hinter 2FA): empfangene Fahrzeuge je Paket [stationID, lat, lon, unix, rssi, km/h, stationType, eigene lat, lon]
+    pts = []
+    for r in cams:
+        try:
+            b = bc(r)["referencePosition"]
+            la, lo = b["latitude"] / 1e7, b["longitude"] / 1e7
+            if abs(la) > 90 or abs(lo) > 180:
+                continue
+            o = r.get("own") or (None, None)
+            pts.append([r["msg"]["header"]["stationID"], round(la, 5), round(lo, 5), int(r["ts"]), r.get("rssi"),
+                        round(hf(r)["speed"]["speedValue"] * 0.036), bc(r)["stationType"],
+                        round(o[0], 5) if o[0] else None, round(o[1], 5) if o[1] else None])
+        except (KeyError, TypeError, IndexError):
+            continue
+    json.dump(pts, open(os.path.join(a.out, "stationen.json"), "w"), separators=(",", ":"))
     # V2: Feldstaerke (nur ITS6) ueber Abstand
     rs = [(r["dist"], r["rssi"]) for r in cams if r.get("rssi") is not None and "dist" in r]
     if rs:

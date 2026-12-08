@@ -40,6 +40,7 @@ Die Fahrt kam vollständig an (7,5 h, 1254 Logzeilen mit GPS, 2580 Frames, 74 Fa
 - `auswertung_fahrt.py` überspringt kaputte Zeilen und unsignierte Frames.
 - Neue Schnittstelle `GET /api/fahrt/spur`: Spur der letzten Fahrt als `[lat, lon, km/h, Unixzeit, Pakete je 10 s]` (bis 5000 Punkte). Sie enthält Positionen und ist nur hinter 2FA gedacht.
 - Karte: die Fahrt als Linie nach Geschwindigkeit (grau unter 10, blau ab 10, orange ab 50, rot ab 100 km/h), grüne Kreise bei empfangenen Paketen, Neuladen alle 5 min.
+- Empfangene Fahrzeuge: `auswertung_fahrt.py` schreibt `auswertung/stationen.json` (je CAM: Station, Position, Zeit, RSSI, km/h, Typ, eigene Position); `GET /api/fahrt/stationen` liefert sie, die Karte zeichnet je Fahrzeug eine Spur und Punkte nach RSSI (grün stark, rot schwach). Privat, nur hinter 2FA, nicht im Repo.
 - Aufräumen: alte Leerlauf-Schnappschüsse liegen unter `fahrten/_leerlauf/`.
 
 Messwerte der ersten Fahrt: Reichweite Median 157 m, 90 % bis 522 m, maximal 1,5 km; RSSI Median −82 dBm; 48 % Empfangsfehler (`rx_err`), Ursache offen (siehe RTS/CTS und `uerr`).
