@@ -160,7 +160,13 @@ def test_upload(tmp_path, monkeypatch):
     assert cl.post(f"/api/upload/log?off={len(a)}&crc=00000000", data=a, headers=h).status_code == 422
     assert cl.post(f"/api/upload/log?off={len(a)}&crc={crc(a)}", data=a, headers=h).get_json()["size"] == 2 * len(a)
     assert cl.post("/api/upload/log?off=0&restart=1&crc=" + crc(a), data=a, headers=h).status_code == 200   # Geraet geleert: alte Daten archiviert
+    r = cl.post("/api/upload/done", headers=h)   # nur Leerlauf-Log: kein Schnappschuss, Sammeldatei
+    assert r.status_code == 200 and r.get_json()["leerlauf"] and (tmp_path / "car" / "leerlauf.csv").exists()
+    assert not any(p.name.endswith("-car") and p.is_dir() and p.name[0].isdigit() for p in tmp_path.iterdir())
+    fr = b"F" * 100
+    assert cl.post(f"/api/upload/frames?off=0&crc={crc(fr)}", data=fr, headers=h).status_code == 200
     assert cl.post("/api/upload/done", headers=h).status_code == 200
     assert (tmp_path / "status.json").exists() and any(p.name.endswith("-car") for p in tmp_path.iterdir())
+    assert not (tmp_path / "car" / "aktuell" / "frames.bin").exists()   # verschoben, nicht kopiert
     monkeypatch.delenv("UPLOAD_TOKEN")
     assert cl.post("/api/upload/done", headers=h).status_code == 403   # ohne Token auf dem Server ist die Abholung aus

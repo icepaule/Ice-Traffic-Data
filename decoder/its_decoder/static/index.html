@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:2px 6px}
 <script>
 const map=L.map('map').setView([48.1,11.6],11);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
-const layer=L.layerGroup().addTo(map);const carL=L.layerGroup().addTo(map);let fitted=false,carFit=false;
+const layer=L.layerGroup().addTo(map);const carL=L.layerGroup().addTo(map);const fahrtL=L.layerGroup().addTo(map);let fahrtName='';let fitted=false,carFit=false;
 // --- Orte (POI): TEMPUS-Karte, Testfelder; Daten aus poi.json (scripts/poi_tempus.py) ---
 const gm=(la,lo)=>`https://www.google.com/maps/search/?api=1&query=${la},${lo}`;
 const gmRoute=(la,lo)=>`https://www.google.com/maps/dir/?api=1&destination=${la},${lo}`;
@@ -80,7 +80,12 @@ const cls=s=>/permissive|protected-Movement-Allowed/.test(s)?'g':/stop|red/i.tes
 async function fahrt(){try{const f=await (await fetch('api/fahrt')).json();const e=document.getElementById('fahrt');if(!f.fahrt&&!f.letzter_upload){e.style.display='none';return}
  e.style.display='block';const t=x=>x?new Date(x*1000).toLocaleString():'–';const a=f.auswertung||{},l=a.log||{},fr=a.frames||{};
  e.innerHTML=`<b>Mitschnitt-Abholung:</b> ${esc(f.stand||'läuft')} · letzter Upload ${t(f.letzter_upload)} (log ${f.log_bytes??0} B, frames ${f.frames_bytes??0} B)`+(f.fahrt?`<br><b>Letzte Fahrt:</b> ${esc(f.fahrt)} · Log-Zeilen ${l.zeilen??'–'}, ≥10 km/h: ${l.zeilen_ab_10kmh??'–'} · Pakete ${fr.anzahl??'–'} (${esc(JSON.stringify(fr.typen||{}))}) · RSSI ${fr.rssi_mittel??'–'} dBm · Fehlerpakete ${l.rx_err??'–'}`:'')}catch(e){}}
-fahrt();setInterval(fahrt,30000);
+async function spur(){try{const r=await (await fetch('api/fahrt/spur')).json();if(!r.fahrt||r.fahrt===fahrtName||!r.spur.length)return;fahrtName=r.fahrt;fahrtL.clearLayers();const S=r.spur;
+ const col=v=>v>=100?'#c0392b':v>=50?'#e0642a':v>=10?'#2a6fdb':'#7f8c8d';
+ for(let i=1;i<S.length;i++){if(S[i][3]-S[i-1][3]>600)continue;L.polyline([[S[i-1][0],S[i-1][1]],[S[i][0],S[i][1]]],{color:col(S[i][2]),weight:4,opacity:.85}).addTo(fahrtL)}
+ S.forEach(p=>{if(p[4]>0)L.circleMarker([p[0],p[1]],{radius:2+Math.min(p[4],20)/3,color:'#2a9d6f',weight:1,fillOpacity:.6}).bindTooltip(new Date(p[3]*1000).toLocaleString('de-DE')+' · '+p[2]+' km/h · '+p[4]+' Pakete/10 s').addTo(fahrtL)});
+ L.polyline(S.map(p=>[p[0],p[1]]),{opacity:0}).addTo(fahrtL);if(!carFit){map.fitBounds(L.latLngBounds(S.map(p=>[p[0],p[1]])).pad(.1));carFit=true;fitted=true}}catch(e){}}
+fahrt();spur();setInterval(fahrt,30000);setInterval(spur,300000);
 async function tick(){
  const d=await (await fetch('api/state')).json();layer.clearLayers();const pts=[];
  d.stations.forEach(s=>{if(s.lat==null)return;pts.push([s.lat,s.lon]);

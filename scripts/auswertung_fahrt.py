@@ -67,8 +67,13 @@ def main():
 
     # ---------- log.csv ----------
     rows = [r for r in csv.reader(open(os.path.join(a.data, "log.csv"))) if len(r) >= 13 and r[0]]  # ab Firmware V1-V4: 20 Spalten
-    fix = [(datetime.datetime.fromisoformat(r[0].replace("Z", "+00:00")).timestamp(), float(r[3]), float(r[4]), int(r[5]),
-            sum(int(x) for x in r[7:13])) for r in rows if r[2] == "1" and float(r[3]) != 0]
+    def _ts(x):   # Zeilen mit kaputter Uhrzeit (z. B. 2089-00-00 vor dem GPS-Zeitabgleich) ueberspringen
+        try:
+            return datetime.datetime.fromisoformat(x.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    fix = [(t, float(r[3]), float(r[4]), int(r[5]), sum(int(x) for x in r[7:13]))
+           for r in rows if r[2] == "1" and float(r[3]) != 0 and (t := _ts(r[0])) is not None]
     if not fix:
         sys.exit("keine GPS-Fixe im Log")
     h0, h1 = fix[0], fix[-1]
@@ -100,7 +105,7 @@ def main():
         recs.append(r)
     res = {"trim_km": a.trim_km}
     res["log"] = {"zeilen": len(rows), "dauer_h": round((fix[-1][0] - fix[0][0]) / 3600, 2), "max_kmh": max(p[3] for p in fix)}
-    dec = [r for r in recs if "msg" in r]
+    dec = [r for r in recs if "msg" in r and r.get("sig")]   # unsignierte Frames haben kein "sig"
     res["frames"] = {"gesamt": len(recs), "decodiert": len(dec), "signiert": sum(1 for r in recs if r["secured"]),
                      "typen": dict(collections.Counter(r["type"] for r in recs))}
 
@@ -122,7 +127,7 @@ def main():
         "aussteller": dict(collections.Counter(aa_of.values())),
         "gueltigkeit_h": dict(collections.Counter(c["toBeSigned"]["validityPeriod"]["duration"][1] for c in certs.values())),
         "beginn_tage": dict(collections.Counter((datetime.datetime.fromtimestamp(ITS_EPOCH + c["toBeSigned"]["validityPeriod"]["start"], datetime.UTC)).strftime("%Y-%m-%d") for c in certs.values())),
-        "ssp": sorted({f"{p['psid']}:{p['ssp'][1].hex()}" for c in certs.values() for p in c["toBeSigned"]["appPermissions"]}),
+        "ssp": sorted({f"{p['psid']}:{p['ssp'][1].hex() if p.get('ssp') else '-'}" for c in certs.values() for p in c["toBeSigned"]["appPermissions"]}),
         "mit_region": sum(1 for c in certs.values() if "region" in c["toBeSigned"]),
     }
     lt = [r["ts"] - (r["sig"]["tbsData"]["headerInfo"]["generationTime"] / 1e6 + ITS_EPOCH) for r in dec]

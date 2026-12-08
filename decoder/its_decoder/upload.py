@@ -19,6 +19,7 @@ from flask import jsonify, request
 FAHRTEN = os.environ.get("FAHRTEN_DIR", "/fahrten")
 MAX_BYTES = 16 * 1024 * 1024
 KINDS = {"log": "log.csv", "frames": "frames.bin"}
+IDLE_LOG_BYTES = 20 * 1024   # kleiner und ohne Frames = Leerlauf
 
 
 def _token():
@@ -101,11 +102,22 @@ def register(app):
         files = [f for f in KINDS.values() if os.path.exists(os.path.join(cur, f))]
         if not files:
             return jsonify(error="leer"), 409
+        fr = os.path.join(cur, KINDS["frames"])
+        lg = os.path.join(cur, KINDS["log"])
+        frames = os.path.getsize(fr) if os.path.exists(fr) else 0
+        logsz = os.path.getsize(lg) if os.path.exists(lg) else 0
+        if frames == 0 and logsz < IDLE_LOG_BYTES:
+            # Leerlauf-Schnipsel (Geraet zuhause, keine Fahrt): nicht auswerten, nur an eine Sammeldatei haengen
+            if logsz:
+                with open(os.path.join(FAHRTEN, node, "leerlauf.csv"), "ab") as o:
+                    o.write(open(lg, "rb").read())
+            os.remove(lg) if logsz else None
+            return jsonify(ok=True, fahrt=None, leerlauf=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         dst = os.path.join(FAHRTEN, stamp + "-" + node)
         os.makedirs(os.path.join(dst, "roh"))
-        for f in files:
-            shutil.copy2(os.path.join(cur, f), os.path.join(dst, "roh", f))
+        for f in files:   # verschieben: aktuell/ ist danach leer, es bleiben keine alten Frames fuer den naechsten Schnappschuss
+            shutil.move(os.path.join(cur, f), os.path.join(dst, "roh", f))
         open(os.path.join(dst, "TRIGGER"), "w").write(stamp)
         write_status(fahrt=stamp + "-" + node, stand="abgeholt", abgeholt=time.time())
         return jsonify(ok=True, fahrt=stamp + "-" + node)
@@ -114,3 +126,26 @@ def register(app):
     def fahrt():
         s = read_status()
         return jsonify({k: s.get(k) for k in ("fahrt", "stand", "abgeholt", "letzter_upload", "log_bytes", "frames_bytes", "auswertung", "fehler")})
+
+    @app.get("/api/fahrt/spur")
+    def fahrt_spur():
+        """Spur der letzten Fahrt aus log.csv: [[lat, lon, km/h, unix, empfangene Pakete im 10-s-Fenster], ...] (nur hinter 2FA gedacht)."""
+        import csv
+        import datetime
+        name = read_status().get("fahrt") or ""
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,16}", name):
+            return jsonify(fahrt=None, spur=[])
+        pts = []
+        try:
+            for r in csv.reader(open(os.path.join(FAHRTEN, name, "roh", "log.csv"))):
+                try:
+                    if len(r) < 13 or r[2] != "1" or float(r[3]) == 0:
+                        continue
+                    t = datetime.datetime.fromisoformat(r[0].replace("Z", "+00:00")).timestamp()
+                    pts.append([round(float(r[3]), 5), round(float(r[4]), 5), int(r[5]), int(t), sum(int(x) for x in r[7:13])])
+                except ValueError:
+                    continue
+        except OSError:
+            return jsonify(fahrt=name, spur=[])
+        pts.sort(key=lambda p: p[3])
+        return jsonify(fahrt=name, spur=pts[-5000:])
