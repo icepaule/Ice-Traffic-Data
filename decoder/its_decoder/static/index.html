@@ -35,7 +35,8 @@ const gmStreet=(la,lo)=>`https://www.google.com/maps/@?api=1&map_action=pano&vie
 const links=(la,lo)=>`<div class="lk"><a target="_blank" rel="noopener" href="${gm(la,lo)}">Google Maps</a><a target="_blank" rel="noopener" href="${gmRoute(la,lo)}">Route</a><a target="_blank" rel="noopener" href="${gmStreet(la,lo)}">Street View</a></div>`;
 const TC={'ITS-G5':'#d33','Hybrid':'#e8890c','C-V2X':'#888'};
 const ov={'Ampeln ITS-G5 (für uns hörbar)':L.layerGroup().addTo(map),'Ampeln Hybrid (ITS-G5 + C-V2X)':L.layerGroup().addTo(map),'Ampeln nur C-V2X (nicht hörbar)':L.layerGroup(),
- 'Use Cases (TEMPUS)':L.layerGroup().addTo(map),'TEMPUS-Testfeld Straßen':L.layerGroup().addTo(map),'Buslinien 178/180':L.layerGroup(),'A9 Digitales Testfeld (BASt)':L.layerGroup().addTo(map),'Autobahn: Baustellen/Sperrungen (live)':L.layerGroup().addTo(map)};
+ 'Use Cases (TEMPUS)':L.layerGroup().addTo(map),'TEMPUS-Testfeld Straßen':L.layerGroup().addTo(map),'Buslinien 178/180':L.layerGroup(),'A9 Digitales Testfeld (BASt)':L.layerGroup().addTo(map),'Autobahn: Baustellen/Sperrungen (live)':L.layerGroup().addTo(map),'Fahrt: eigene Spur':fahrtL,'Fahrt: empfangene Fahrzeuge':stL};
+let fahrtB=null;const fb=L.control({position:'topleft'});fb.onAdd=()=>{const d=L.DomUtil.create('div','leaflet-bar');const a=L.DomUtil.create('a','',d);a.href='#';a.title='Ganze Fahrt zeigen';a.innerHTML='&#128663;';a.style.cssText='font-size:16px;text-align:center;line-height:30px;width:30px;height:30px;display:block;background:#fff';a.onclick=e=>{e.preventDefault();if(fahrtB)map.fitBounds(fahrtB)};return d};fb.addTo(map);
 L.control.layers(null,ov,{collapsed:true}).addTo(map);
 const lg=L.control({position:'bottomleft'});lg.onAdd=()=>{const d=L.DomUtil.create('div','leg');
  d.innerHTML='<i style="background:#d33"></i>Ampel ITS-G5<br><i style="background:#e8890c"></i>Ampel Hybrid<br><i style="background:#888"></i>Ampel C-V2X<br><i style="background:#2a6fdb"></i>Use Case<br><small>Quelle: TEMPUS-Karte, BASt</small>';return d};lg.addTo(map);
@@ -84,7 +85,7 @@ async function spur(){try{const r=await (await fetch('api/fahrt/spur')).json();i
  const col=v=>v>=100?'#c0392b':v>=50?'#e0642a':v>=10?'#2a6fdb':'#7f8c8d';
  for(let i=1;i<S.length;i++){if(S[i][3]-S[i-1][3]>600)continue;L.polyline([[S[i-1][0],S[i-1][1]],[S[i][0],S[i][1]]],{color:col(S[i][2]),weight:4,opacity:.85}).addTo(fahrtL)}
  S.forEach(p=>{if(p[4]>0)L.circleMarker([p[0],p[1]],{radius:2+Math.min(p[4],20)/3,color:'#2a9d6f',weight:1,fillOpacity:.6}).bindTooltip(new Date(p[3]*1000).toLocaleString('de-DE')+' · '+p[2]+' km/h · '+p[4]+' Pakete/10 s').addTo(fahrtL)});
- L.polyline(S.map(p=>[p[0],p[1]]),{opacity:0}).addTo(fahrtL);if(!carFit){map.fitBounds(L.latLngBounds(S.map(p=>[p[0],p[1]])).pad(.1));carFit=true;fitted=true}}catch(e){}}
+ L.polyline(S.map(p=>[p[0],p[1]]),{opacity:0}).addTo(fahrtL);fahrtB=L.latLngBounds(S.map(p=>[p[0],p[1]])).pad(.1);map.fitBounds(fahrtB);carFit=true;fitted=true}catch(e){}}
 async function stationen(){try{const r=await (await fetch('api/fahrt/stationen')).json();if(!r.fahrt||r.fahrt===stName||!r.cam.length)return;stName=r.fahrt;stL.clearLayers();
  const rc=v=>v==null?'#7f8c8d':v>=-60?'#1a9850':v>=-75?'#91cf60':v>=-85?'#fee08b':'#d73027';const hue=id=>'hsl('+((id*47)%360)+',60%,40%)';
  const by={};r.cam.forEach(p=>{(by[p[0]]=by[p[0]]||[]).push(p)});
